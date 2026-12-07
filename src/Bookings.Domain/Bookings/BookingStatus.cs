@@ -1,6 +1,8 @@
 ﻿namespace Bookings.Domain.Bookings;
 
-public class BookingStatus
+public enum BookingStatus
 {
-    
+    Pending = 0,
+    Confirmed = 1,
+    Cancelled = 2
 }

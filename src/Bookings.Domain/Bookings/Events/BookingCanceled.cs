@@ -1,6 +1,14 @@
-﻿namespace Bookings.Domain.Bookings.Events;
+﻿using Bookings.Domain.Common;
+using Bookings.Domain.Bookings.ValueObjects;
 
-public class BookingCanceled
-{
-    
-}
+namespace Bookings.Domain.Bookings.Events;
+
+public sealed record BookingCancelled(
+    Guid EventId,
+    DateTimeOffset OccurredAtUtc,
+    BookingId BookingId,
+    ResourceId ResourceId,
+    DateRange Range,
+    Email CustomerEmail,
+    string? Reason
+) : IDomainEvent;

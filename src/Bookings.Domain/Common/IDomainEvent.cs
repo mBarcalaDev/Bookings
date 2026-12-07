@@ -1,6 +1,7 @@
 ﻿namespace Bookings.Domain.Common;
 
-public class IDomainEvent
+public interface IDomainEvent
 {
-    
+    Guid EventId { get; }
+    DateTimeOffset OccurredAtUtc { get; }
 }
