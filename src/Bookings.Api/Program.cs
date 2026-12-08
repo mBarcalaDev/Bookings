@@ -1,5 +1,8 @@
 using Bookings.Application;
 using Bookings.Infrastructure;
+using Bookings.Infrastructure.Messaging;
+
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -8,6 +11,16 @@ builder.Services.AddInfrastructure(
     builder.Configuration.GetConnectionString("Bookings")
     ?? throw new InvalidOperationException(
         "Bookings connection string is missing."));
+builder.Services.AddMessaging(
+    builder.Configuration["RabbitMq:Host"]
+    ?? throw new InvalidOperationException(
+        "RabbitMQ host is missing."),
+    builder.Configuration["RabbitMq:Username"]
+    ?? throw new InvalidOperationException(
+        "RabbitMQ username is missing."),
+    builder.Configuration["RabbitMq:Password"]
+    ?? throw new InvalidOperationException(
+        "RabbitMQ password is missing."));
 builder.Services.AddControllers();
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
