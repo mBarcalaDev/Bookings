@@ -2,6 +2,7 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Bookings.Application.Common.Models;
 
 namespace Bookings.Application;
 
@@ -27,7 +28,8 @@ public static class DependencyInjection
             configuration.AddOpenBehavior(
                 typeof(ValidationBehavior<,>));
         });
-
+        
+        services.AddScoped<CorrelationContext>();
         return services;
     }
 }

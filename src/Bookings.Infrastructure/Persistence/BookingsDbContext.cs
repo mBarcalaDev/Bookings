@@ -1,5 +1,6 @@
 ﻿using Bookings.Domain.Bookings;
 using Microsoft.EntityFrameworkCore;
+using Bookings.Infrastructure.Persistence.Outbox;
 
 namespace Bookings.Infrastructure.Persistence;
 
@@ -12,7 +13,8 @@ public sealed class BookingsDbContext : DbContext
     }
 
     public DbSet<Booking> Bookings => Set<Booking>();
-
+    public DbSet<OutboxMessage> OutboxMessages =>
+        Set<OutboxMessage>();
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)
     {

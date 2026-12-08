@@ -1,5 +1,6 @@
 ﻿using Bookings.Api.IntegrationTests.Fixtures;
 using Bookings.Application.Bookings.Queries;
+using Bookings.Application.Common.Interfaces;
 using Bookings.Domain.Bookings;
 using Bookings.Domain.Bookings.Specifications;
 using Bookings.Domain.Bookings.ValueObjects;
@@ -7,6 +8,7 @@ using Bookings.Domain.Common;
 using Bookings.Infrastructure.Persistence;
 using Bookings.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Bookings.Api.IntegrationTests.Persistence;
@@ -33,10 +35,15 @@ public class BookingPersistenceTests
         var booking = CreateBooking(
             NewResourceId(), 10, 11);
 
-        await using (var context = _fixture.CreateContext())
+        await using (var scope = _fixture.CreateScope())
         {
+            var context = scope.ServiceProvider
+                .GetRequiredService<BookingsDbContext>();
+
             var repository = new BookingRepository(context);
-            var unitOfWork = new UnitOfWork(context);
+
+            var unitOfWork = scope.ServiceProvider
+                .GetRequiredService<IUnitOfWork>();
 
             await repository.AddAsync(booking);
             await unitOfWork.SaveChangesAsync();
@@ -65,10 +72,15 @@ public class BookingPersistenceTests
         var booking = CreateBooking(resourceId, 10, 11);
         booking.Confirm(false, Clock);
 
-        await using var context = _fixture.CreateContext();
+        await using var scope = _fixture.CreateScope();
+
+        var context = scope.ServiceProvider
+            .GetRequiredService<BookingsDbContext>();
 
         var repository = new BookingRepository(context);
-        var unitOfWork = new UnitOfWork(context);
+
+        var unitOfWork = scope.ServiceProvider
+            .GetRequiredService<IUnitOfWork>();
 
         await repository.AddAsync(booking);
         await unitOfWork.SaveChangesAsync();
@@ -154,8 +166,14 @@ public class BookingPersistenceTests
             await setupContext.SaveChangesAsync();
         }
 
-        await using var contextA = _fixture.CreateContext();
-        await using var contextB = _fixture.CreateContext();
+        await using var scopeA = _fixture.CreateScope();
+        await using var scopeB = _fixture.CreateScope();
+
+        var contextA = scopeA.ServiceProvider
+            .GetRequiredService<BookingsDbContext>();
+
+        var contextB = scopeB.ServiceProvider
+            .GetRequiredService<BookingsDbContext>();
 
         var repositoryA = new BookingRepository(contextA);
         var repositoryB = new BookingRepository(contextB);
@@ -182,8 +200,11 @@ public class BookingPersistenceTests
         bookingA.Confirm(overlapA, Clock);
         bookingB.Confirm(overlapB, Clock);
 
-        var unitOfWorkA = new UnitOfWork(contextA);
-        var unitOfWorkB = new UnitOfWork(contextB);
+        var unitOfWorkA = scopeA.ServiceProvider
+            .GetRequiredService<IUnitOfWork>();
+
+        var unitOfWorkB = scopeB.ServiceProvider
+            .GetRequiredService<IUnitOfWork>();
 
         var results = await Task.WhenAll(
             Record.ExceptionAsync(() =>

@@ -1,5 +1,8 @@
-﻿using Bookings.Infrastructure.Persistence;
+﻿using Bookings.Application;
+using Bookings.Infrastructure;
+using Bookings.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -12,6 +15,8 @@ public sealed class PostgresFixture : IAsyncLifetime
             .WithImage("postgres:16")
             .Build();
 
+    private ServiceProvider _services = null!;
+
     public async Task InitializeAsync()
     {
         await _container.StartAsync();
@@ -19,6 +24,24 @@ public sealed class PostgresFixture : IAsyncLifetime
         await using var context = CreateContext();
 
         await context.Database.MigrateAsync();
+
+        var services = new ServiceCollection();
+
+        services.AddLogging();
+        services.AddApplication();
+        services.AddInfrastructure(
+            _container.GetConnectionString());
+
+        _services = services.BuildServiceProvider(
+            new ServiceProviderOptions
+            {
+                ValidateScopes = true
+            });
+    }
+
+    public AsyncServiceScope CreateScope()
+    {
+        return _services.CreateAsyncScope();
     }
 
     public BookingsDbContext CreateContext()
@@ -33,6 +56,11 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        if (_services is not null)
+        {
+            await _services.DisposeAsync();
+        }
+
         await _container.DisposeAsync();
     }
 }
