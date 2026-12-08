@@ -2,16 +2,22 @@
 using Bookings.Domain.Common;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Bookings.Domain.Bookings;
+using Bookings.Infrastructure.Events;
 
 namespace Bookings.Infrastructure.Persistence;
 
 public sealed class UnitOfWork : IUnitOfWork
 {
     private readonly BookingsDbContext _context;
+    private readonly DomainEventDispatcher _dispatcher;
 
-    public UnitOfWork(BookingsDbContext context)
+    public UnitOfWork(
+        BookingsDbContext context,
+        DomainEventDispatcher dispatcher)
     {
         _context = context;
+        _dispatcher = dispatcher;
     }
 
     public async Task<int> SaveChangesAsync(
@@ -19,8 +25,32 @@ public sealed class UnitOfWork : IUnitOfWork
     {
         try
         {
-            return await _context.SaveChangesAsync(
+            var aggregates = _context.ChangeTracker
+                .Entries<Booking>()
+                .Select(entry => entry.Entity)
+                .Where(booking => booking.DomainEvents.Count > 0)
+                .ToArray();
+
+            var domainEvents = aggregates
+                .SelectMany(booking => booking.DomainEvents)
+                .ToArray();
+
+            foreach (var domainEvent in domainEvents)
+            {
+                await _dispatcher.DispatchAsync(
+                    domainEvent,
+                    cancellationToken);
+            }
+
+            var result = await _context.SaveChangesAsync(
                 cancellationToken);
+
+            foreach (var aggregate in aggregates)
+            {
+                aggregate.ClearDomainEvents();
+            }
+
+            return result;
         }
         catch (DbUpdateConcurrencyException)
         {
