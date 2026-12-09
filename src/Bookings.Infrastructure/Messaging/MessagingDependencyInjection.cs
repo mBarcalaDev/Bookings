@@ -10,13 +10,20 @@ public static class MessagingDependencyInjection
         this IServiceCollection services,
         string host,
         string username,
-        string password)
+        string password,
+        int port = 5672)
     {
         services.AddMassTransit(configuration =>
         {
             configuration.UsingRabbitMq((context, cfg) =>
             {
-                cfg.Host(host, "/", rabbit =>
+                var address = new UriBuilder(
+                    "rabbitmq",
+                    host,
+                    port,
+                    "/").Uri;
+
+                cfg.Host(address, rabbit =>
                 {
                     rabbit.Username(username);
                     rabbit.Password(password);
