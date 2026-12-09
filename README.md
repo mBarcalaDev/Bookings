@@ -1,10 +1,12 @@
 # Bookings
 
+[![Continuous Integration](https://github.com/mBarcalaDev/Bookings/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mBarcalaDev/Bookings/actions/workflows/ci.yml)
+
 Micro-MVP de gestión de reservas de recursos desarrollado como prueba técnica. Permite crear, listar, confirmar y cancelar reservas, evitando solapes entre reservas confirmadas del mismo recurso. Las confirmaciones y cancelaciones generan notificaciones asíncronas simuladas.
 
 ## Stack
 
-.NET 8, ASP.NET Core, EF Core 8, PostgreSQL 16, MediatR 12.5, FluentValidation, RabbitMQ y MassTransit 8. Frontend con React, TypeScript (strict), Vite, TanStack Query, React Router, React Hook Form y Zod. Tests con xUnit, Testcontainers, Vitest y Testing Library.
+.NET 8, ASP.NET Core, EF Core 8, PostgreSQL 16, MediatR 12.5, FluentValidation, RabbitMQ y MassTransit 8. Frontend con React, TypeScript (strict), Vite, TanStack Query, React Router, React Hook Form y Zod. Tests con xUnit, Testcontainers, Vitest, Testing Library y Playwright. Integración continua con GitHub Actions.
 
 ## Arranque local
 
@@ -251,6 +253,58 @@ FROM notifications.records
 ORDER BY received_at_utc DESC;
 ```
 
+## Integración continua
+
+El workflow `.github/workflows/ci.yml` ejecuta tres jobs independientes en Linux ante pushes a `main` y `feature/**` y pull requests a `main`:
+
+- **Backend:** restauración, compilación en Release y tests con xUnit y Testcontainers.
+- **Frontend:** instalación con `npm ci`, lint, tests con Vitest y compilación de producción.
+- **E2E:** Playwright con Chromium contra la aplicación real, PostgreSQL, RabbitMQ y el Worker de notificaciones.
+
+El test E2E comprueba la creación, confirmación y cancelación de reservas, el rechazo de solapes (HTTP 409 y código `booking.overlap`), la aceptación de reservas adyacentes y la confirmación de una reserva previamente bloqueada tras cancelar la que provocaba el conflicto.
+
+En CI, se prepara una base de datos limpia y se mantienen la API y el Worker activos hasta verificar en PostgreSQL las cuatro notificaciones esperadas: tres confirmaciones y una cancelación. Así, el publicador de la Outbox puede completar su trabajo incluso después de finalizar Playwright.
+
+Los resultados de los tests del backend, la compilación del frontend, el informe de Playwright y los logs de API y Worker se conservan como artefactos durante siete días.
+
+### Ejecutar Playwright en local
+
+Con Docker arrancado y sin otros procesos ocupando los puertos del proyecto, ejecutar desde la raíz:
+
+```bash
+docker compose up -d --wait
+dotnet tool restore
+dotnet ef database update --project src/Bookings.Infrastructure --startup-project src/Bookings.Api -- --environment Development
+```
+
+Arrancar el Worker en una terminal:
+
+```bash
+dotnet run --project src/Bookings.Notifications.Worker -- --environment Development
+```
+
+En otra terminal, desde la raíz:
+
+```bash
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+En Linux, si faltan las dependencias del navegador, utilizar `npx playwright install --with-deps chromium`.
+
+Playwright arranca automáticamente la API y el frontend si no están disponibles. El test crea un recurso único en cada ejecución y utiliza fechas futuras. La comprobación de las cuatro notificaciones en base de datos es un paso adicional del pipeline de CI; no forma parte del test de navegador ejecutado en local.
+
+Para ver la ejecución en el navegador o consultar el informe:
+
+```bash
+npm run test:e2e -- --headed
+npx playwright show-report
+```
+
+Al terminar, detener el Worker con Ctrl+C y ejecutar `docker compose down` desde la raíz para detener la infraestructura sin eliminar sus volúmenes.
+
 ## Decisiones de arquitectura (ADRs)
 
 - [001 — Validación](docs/adr/001-validation.md)
@@ -262,7 +316,7 @@ ORDER BY received_at_utc DESC;
 ## Qué haría con más tiempo
 
 - Contenerizar también la API, el Worker y el frontend para simplificar el arranque.
-- Añadir CI con build y tests, pruebas de arquitectura y pruebas E2E del frontend.
+- Añadir tests de arquitectura y ampliar la cobertura E2E con más escenarios funcionales.
 - Incorporar métricas y alertas sobre la Outbox, trazas OpenTelemetry y un procedimiento de recuperación de la DLQ.
 - Separar físicamente la persistencia del Worker y gestionar su esquema mediante migraciones. Definir políticas de retención de mensajes y notificaciones.
 - Incorporar suscripciones por tipo de evento si aparecen nuevos consumidores y actualizaciones en tiempo real con SignalR si el producto lo necesita.
