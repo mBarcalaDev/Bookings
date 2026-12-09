@@ -94,3 +94,101 @@ jobs:
           name: frontend-build
           path: frontend/dist
           retention-days: 7
+          
+  e2e:
+    name: End-to-End - Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Start infrastructure
+        run: docker compose up -d --wait
+
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Restore backend dependencies
+        run: dotnet restore Bookings.sln
+
+      - name: Apply database migrations
+        run: >
+          dotnet ef database update
+          --project src/Bookings.Infrastructure
+          --startup-project src/Bookings.Api
+          -- --environment Development
+
+      - name: Build notification worker
+        run: dotnet build src/Bookings.Notifications.Worker
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run end-to-end tests
+        run: |
+          dotnet run \
+            --project src/Bookings.Notifications.Worker \
+            --no-build \
+            -- --environment Development > worker.log 2>&1 &
+
+          WORKER_PID=$!
+          trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
+
+          cd frontend
+          npm run test:e2e
+          cd ..
+
+          for attempt in {1..30}; do
+            result=$(docker compose exec -T postgres \
+              psql -U bookings -d bookings -tAc \
+              "SELECT COUNT(*) FILTER (
+                  WHERE event_type = 'BookingConfirmedV1'
+              ), COUNT(*) FILTER (
+                  WHERE event_type = 'BookingCancelledV1'
+              ) FROM notifications.records;" 2>/dev/null || true)
+
+            if [ "$result" = "3|1" ]; then
+              echo "All expected notifications registered."
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Expected notifications were not registered."
+          cat worker.log
+          exit 1
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            worker.log
+          retention-days: 7
+
+      - name: Stop infrastructure
+        if: always()
+        run: docker compose down -v
