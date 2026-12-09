@@ -1,0 +1,228 @@
+name: Continuous Integration
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend - Build and Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore dependencies
+        run: dotnet restore Bookings.sln
+
+      - name: Build solution
+        run: dotnet build Bookings.sln --configuration Release --no-restore
+
+      - name: Run tests
+        run: >
+          dotnet test Bookings.sln
+          --configuration Release
+          --no-build
+          --logger trx
+          --results-directory ${{ github.workspace }}/TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: TestResults/**/*.trx
+          retention-days: 7
+
+  frontend:
+    name: Frontend - Build and Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/dist
+          retention-days: 7
+          
+  e2e:
+    name: End-to-End - Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Start infrastructure
+        run: docker compose up -d --wait
+
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Restore backend dependencies
+        run: dotnet restore Bookings.sln
+
+      - name: Apply database migrations
+        run: >
+          dotnet ef database update
+          --project src/Bookings.Infrastructure
+          --startup-project src/Bookings.Api
+          -- --environment Development
+
+      - name: Build notification worker
+        run: dotnet build src/Bookings.Notifications.Worker
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run end-to-end tests
+        run: |
+          dotnet run \
+            --project src/Bookings.Api \
+            --launch-profile http > api.log 2>&1 &
+
+          API_PID=$!
+
+          dotnet run \
+            --project src/Bookings.Notifications.Worker \
+            --no-build \
+            -- --environment Development > worker.log 2>&1 &
+
+          WORKER_PID=$!
+
+          trap 'kill "$API_PID" "$WORKER_PID" 2>/dev/null || true' EXIT
+
+          echo "Waiting for API..."
+
+          for attempt in {1..60}; do
+            if curl -fs --max-time 5 http://localhost:5128/health; then
+              break
+            fi
+
+            sleep 2
+          done
+
+          if ! curl -fsS --max-time 5 http://localhost:5128/health; then
+            echo "API failed to start."
+            cat api.log
+            exit 1
+          fi
+
+          cd frontend
+          npm run test:e2e
+          cd ..
+
+          echo "Waiting for notifications..."
+
+          for attempt in {1..30}; do
+            result=$(docker compose exec -T postgres \
+              psql -U bookings -d bookings -tAc \
+              "SELECT COUNT(*) FILTER (
+                  WHERE event_type = 'BookingConfirmedV1'
+              ), COUNT(*) FILTER (
+                  WHERE event_type = 'BookingCancelledV1'
+              ) FROM notifications.records;" 2>/dev/null || true)
+
+            echo "Notification counts: $result"
+
+            if [ "$result" = "3|1" ]; then
+              echo "All expected notifications registered."
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Expected notifications were not registered."
+
+          cat api.log
+          cat worker.log
+
+          docker compose exec -T postgres \
+            psql -U bookings -d bookings -c \
+            "SELECT id, type, attempts, last_error, processed_at_utc FROM outbox_messages;"
+
+          exit 1
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            worker.log
+            api.log
+          retention-days: 7
+
+      - name: Stop infrastructure
+        if: always()
+        run: docker compose down -v
