@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import {
@@ -8,7 +9,6 @@ import {
 
 import { GenericTable } from '../components/GenericTable';
 import type { TableColumn } from '../components/GenericTable';
-
 import { BookingStatusBadge } from '../components/BookingStatusBadge';
 import { ErrorMessage } from '../components/ErrorMessage';
 
@@ -132,15 +132,21 @@ function toInputDate(value?: string): string {
 export default function BookingsListPage() {
     const navigate = useNavigate();
 
-    const [searchParams, setSearchParams] =
-        useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
+
+    const formRef = useRef<HTMLFormElement>(null);
+
+    const [filterError, setFilterError] =
+        useState<string | null>(null);
 
     const filters = readFilters(searchParams);
+
     const listSearch = searchParams.toString();
 
     const returnSearch = listSearch
         ? `?${listSearch}`
         : '';
+
     const query = useBookings(filters);
 
     function handleFilterSubmit(
@@ -156,6 +162,15 @@ export default function BookingsListPage() {
 
         const from = String(formData.get('from') ?? '');
         const to = String(formData.get('to') ?? '');
+
+        if (from && to && Date.parse(from) >= Date.parse(to)) {
+            setFilterError(
+                'La fecha Hasta debe ser posterior a la fecha Desde.'
+            );
+            return;
+        }
+
+        setFilterError(null);
 
         const params = new URLSearchParams();
 
@@ -186,6 +201,12 @@ export default function BookingsListPage() {
         setSearchParams(params);
     }
 
+    function handleClearFilters() {
+        formRef.current?.reset();
+        setFilterError(null);
+        setSearchParams(new URLSearchParams());
+    }
+
     function changePage(page: number) {
         const params = new URLSearchParams(searchParams);
 
@@ -206,7 +227,9 @@ export default function BookingsListPage() {
             <div className="page-header">
                 <div>
                     <h1>Reservas</h1>
-                    <p>Consulta y gestiona las reservas de tus recursos.</p>
+                    <p>
+                        Consulta y gestiona las reservas de tus recursos.
+                    </p>
                 </div>
 
                 <Link
@@ -221,9 +244,11 @@ export default function BookingsListPage() {
             </div>
 
             <form
+                ref={formRef}
                 key={searchParams.toString()}
                 className="panel filters"
                 onSubmit={handleFilterSubmit}
+                onChange={() => setFilterError(null)}
             >
                 <label className="form-field">
                     <span>Recurso</span>
@@ -299,18 +324,24 @@ export default function BookingsListPage() {
                     <button
                         type="button"
                         className="button button-secondary"
-                        onClick={() => {
-                            setSearchParams(new URLSearchParams());
-                            eventlessResetIfNeeded();
-                        }}
+                        onClick={handleClearFilters}
                     >
                         Limpiar
                     </button>
                 </div>
             </form>
 
+            {filterError && (
+                <p className="field-error" role="alert">
+                    {filterError}
+                </p>
+            )}
+
             {query.isPending && (
-                <div className="panel loading-state" role="status">
+                <div
+                    className="panel loading-state"
+                    role="status"
+                >
                     Cargando reservas...
                 </div>
             )}
@@ -340,10 +371,10 @@ export default function BookingsListPage() {
                     />
 
                     <div className="pagination">
-            <span>
-              {totalCount} reservas · Página {filters.page}{' '}
-                de {totalPages}
-            </span>
+                        <span>
+                            {totalCount} reservas · Página{' '}
+                            {filters.page} de {totalPages}
+                        </span>
 
                         <div className="pagination-actions">
                             <button
@@ -373,13 +404,4 @@ export default function BookingsListPage() {
             )}
         </section>
     );
-
-    function eventlessResetIfNeeded() {
-        // When the URL is already empty, reset unapplied inputs.
-        const form = document.querySelector<HTMLFormElement>(
-            'form.filters'
-        );
-
-        form?.reset();
-    }
 }
