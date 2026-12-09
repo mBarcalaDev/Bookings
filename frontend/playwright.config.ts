@@ -32,7 +32,7 @@ export default defineConfig({
             cwd: '..',
             url: 'http://localhost:5128/health',
             timeout: 120_000,
-            reuseExistingServer: !process.env.CI,
+            reuseExistingServer: true,
         },
         {
             command: 'npm run dev -- --strictPort',

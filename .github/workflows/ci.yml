@@ -146,16 +146,41 @@ jobs:
       - name: Run end-to-end tests
         run: |
           dotnet run \
+            --project src/Bookings.Api \
+            --launch-profile http > api.log 2>&1 &
+
+          API_PID=$!
+
+          dotnet run \
             --project src/Bookings.Notifications.Worker \
             --no-build \
             -- --environment Development > worker.log 2>&1 &
 
           WORKER_PID=$!
-          trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
+
+          trap 'kill "$API_PID" "$WORKER_PID" 2>/dev/null || true' EXIT
+
+          echo "Waiting for API..."
+
+          for attempt in {1..60}; do
+            if curl -fs --max-time 5 http://localhost:5128/health; then
+              break
+            fi
+
+            sleep 2
+          done
+
+          if ! curl -fsS --max-time 5 http://localhost:5128/health; then
+            echo "API failed to start."
+            cat api.log
+            exit 1
+          fi
 
           cd frontend
           npm run test:e2e
           cd ..
+
+          echo "Waiting for notifications..."
 
           for attempt in {1..30}; do
             result=$(docker compose exec -T postgres \
@@ -166,6 +191,8 @@ jobs:
                   WHERE event_type = 'BookingCancelledV1'
               ) FROM notifications.records;" 2>/dev/null || true)
 
+            echo "Notification counts: $result"
+
             if [ "$result" = "3|1" ]; then
               echo "All expected notifications registered."
               exit 0
@@ -175,9 +202,15 @@ jobs:
           done
 
           echo "Expected notifications were not registered."
-          cat worker.log
-          exit 1
 
+          cat api.log
+          cat worker.log
+
+          docker compose exec -T postgres \
+            psql -U bookings -d bookings -c \
+            "SELECT id, type, attempts, last_error, processed_at_utc FROM outbox_messages;"
+
+          exit 1
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4
@@ -187,6 +220,7 @@ jobs:
             frontend/playwright-report/
             frontend/test-results/
             worker.log
+            api.log
           retention-days: 7
 
       - name: Stop infrastructure
